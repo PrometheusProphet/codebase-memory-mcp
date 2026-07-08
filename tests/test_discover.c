@@ -96,6 +96,20 @@ TEST(skip_claude) {
     ASSERT_TRUE(cbm_should_skip_dir(".claude", CBM_MODE_FULL));
     PASS();
 }
+TEST(skip_ai_bridge) {
+    ASSERT_TRUE(cbm_should_skip_dir(".ai-bridge", CBM_MODE_FULL));
+    PASS();
+}
+TEST(skip_codebase_memory) {
+    ASSERT_TRUE(cbm_should_skip_dir(".codebase-memory", CBM_MODE_FULL));
+    PASS();
+}
+TEST(skip_output_artifacts) {
+    ASSERT_TRUE(cbm_should_skip_dir("output", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_dir("playwright-report", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_dir("test-results", CBM_MODE_FULL));
+    PASS();
+}
 
 /* Not skipped in full mode */
 TEST(no_skip_src) {
@@ -227,8 +241,28 @@ TEST(suffix_fast_pem) {
     ASSERT_TRUE(cbm_has_ignored_suffix("cert.pem", CBM_MODE_FAST));
     PASS();
 }
+TEST(suffix_sensitive_keys_full) {
+    ASSERT_TRUE(cbm_has_ignored_suffix("prod.pem", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_has_ignored_suffix("localhost.key", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_has_ignored_suffix("client.pfx", CBM_MODE_FULL));
+    PASS();
+}
 
-/* ── Filename skip (fast mode) ─────────────────────────────────── */
+/* ── Filename skip ─────────────────────────────────────────────── */
+
+TEST(fn_skip_env_files_full) {
+    ASSERT_TRUE(cbm_should_skip_filename(".env", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_filename(".env.local", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_filename(".env.production", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_filename("production.env", CBM_MODE_FULL));
+    PASS();
+}
+TEST(fn_skip_secret_config_full) {
+    ASSERT_TRUE(cbm_should_skip_filename(".npmrc", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_filename(".netrc", CBM_MODE_FULL));
+    ASSERT_TRUE(cbm_should_skip_filename("id_ed25519", CBM_MODE_FULL));
+    PASS();
+}
 
 TEST(fn_skip_license) {
     ASSERT_TRUE(cbm_should_skip_filename("LICENSE", CBM_MODE_FAST));
@@ -321,6 +355,38 @@ TEST(discover_simple) {
     }
     ASSERT_TRUE(found_go);
     ASSERT_TRUE(found_py);
+
+    cbm_discover_free(files, count);
+    th_cleanup(base);
+    PASS();
+}
+
+TEST(discover_skips_sensitive_local_artifacts) {
+    char *base = th_mktempdir("cbm_disc_sensitive");
+    ASSERT(base != NULL);
+
+    th_write_file(TH_PATH(base, "src/main.ts"), "export const ok = true;\n");
+    th_write_file(TH_PATH(base, ".env.local"), "DANGEROUS_VALUE=redacted-fixture\n");
+    th_write_file(TH_PATH(base, ".npmrc"), "registry=https://registry.example.invalid\n");
+    th_write_file(TH_PATH(base, "certs/client.key"), "redacted key fixture\n");
+    th_write_file(TH_PATH(base, ".ai-bridge/prompts/handoff.md"), "# local prompt\n");
+    th_write_file(TH_PATH(base, ".codebase-memory/artifact.json"), "{\"private\":true}\n");
+    th_write_file(TH_PATH(base, "output/playwright/screen.json"), "{\"path\":\"local\"}\n");
+
+    cbm_discover_opts_t opts = {0};
+    cbm_file_info_t *files = NULL;
+    int count = 0;
+
+    int rc = cbm_discover(base, &opts, &files, &count);
+    ASSERT_EQ(rc, 0);
+    ASSERT_EQ(count, 1);
+    ASSERT_TRUE(discover_has_rel_path(files, count, "src/main.ts"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, ".env.local"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, ".npmrc"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, "certs/client.key"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, ".ai-bridge/prompts/handoff.md"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, ".codebase-memory/artifact.json"));
+    ASSERT_FALSE(discover_has_rel_path(files, count, "output/playwright/screen.json"));
 
     cbm_discover_free(files, count);
     th_cleanup(base);
@@ -1257,6 +1323,9 @@ SUITE(discover) {
     RUN_TEST(skip_coverage);
     RUN_TEST(skip_idea);
     RUN_TEST(skip_claude);
+    RUN_TEST(skip_ai_bridge);
+    RUN_TEST(skip_codebase_memory);
+    RUN_TEST(skip_output_artifacts);
 
     /* Not skipped */
     RUN_TEST(no_skip_src);
@@ -1293,8 +1362,11 @@ SUITE(discover) {
     RUN_TEST(suffix_fast_pdf);
     RUN_TEST(suffix_fast_mp3);
     RUN_TEST(suffix_fast_pem);
+    RUN_TEST(suffix_sensitive_keys_full);
 
     /* Filename skip */
+    RUN_TEST(fn_skip_env_files_full);
+    RUN_TEST(fn_skip_secret_config_full);
     RUN_TEST(fn_skip_license);
     RUN_TEST(fn_skip_changelog);
     RUN_TEST(fn_skip_gosum);
@@ -1314,6 +1386,7 @@ SUITE(discover) {
 
     /* Integration tests (cross-platform) */
     RUN_TEST(discover_simple);
+    RUN_TEST(discover_skips_sensitive_local_artifacts);
     RUN_TEST(discover_skips_git_dir);
     RUN_TEST(discover_with_gitignore);
     RUN_TEST(discover_with_global_xdg_ignore);

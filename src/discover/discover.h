@@ -90,7 +90,8 @@ bool cbm_should_skip_dir(const char *dirname, cbm_index_mode_t mode);
 /* Check if a file has a suffix that should be skipped (e.g. .pyc, .png). */
 bool cbm_has_ignored_suffix(const char *filename, cbm_index_mode_t mode);
 
-/* Check if a specific filename should be skipped in fast mode (e.g. LICENSE, go.sum). */
+/* Check if a specific filename should be skipped. Sensitive filenames are always
+ * skipped; low-value metadata is skipped only in fast/moderate modes. */
 bool cbm_should_skip_filename(const char *filename, cbm_index_mode_t mode);
 
 /* Check if a path matches fast-mode substring patterns (e.g. .d.ts, .pb.go). */
