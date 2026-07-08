@@ -121,6 +121,9 @@ int cbm_default_worker_count(bool initial);
  * Returns NULL when the variable is unset and fallback is NULL. */
 const char *cbm_safe_getenv(const char *name, char *buf, size_t buf_sz, const char *fallback);
 
+/* DarkPrometheus fork safety switch. Truthy values: 1, true, yes, on. */
+bool cbm_darkprometheus_safe_mode(void);
+
 /* ── Home directory ─────────────────────────────────────────────── */
 
 /* Cross-platform home directory: tries HOME first, then USERPROFILE (Windows).
@@ -142,7 +145,8 @@ const char *cbm_app_local_dir(void);
 /* ── Cache directory ────────────────────────────────────────────── */
 
 /* Resolve the database cache directory. All project indexes are stored here.
- * Priority: CBM_CACHE_DIR env var > ~/.cache/codebase-memory-mcp (default).
+ * Priority: CBM_CACHE_DIR env var > fork safe-mode default >
+ * ~/.cache/codebase-memory-mcp (default).
  * Returns static buffer or NULL if home is unavailable. */
 const char *cbm_resolve_cache_dir(void);
 

@@ -322,6 +322,20 @@ const char *cbm_safe_getenv(const char *name, char *buf, size_t buf_sz, const ch
     return NULL;
 }
 
+static bool cbm_env_truthy(const char *value) {
+    return value &&
+           (strcmp(value, "1") == 0 || strcmp(value, "true") == 0 ||
+            strcmp(value, "TRUE") == 0 || strcmp(value, "yes") == 0 ||
+            strcmp(value, "YES") == 0 || strcmp(value, "on") == 0 ||
+            strcmp(value, "ON") == 0);
+}
+
+bool cbm_darkprometheus_safe_mode(void) {
+    char tmp[CBM_SZ_32] = "";
+    return cbm_safe_getenv("CBM_DARKPROMETHEUS_SAFE", tmp, sizeof(tmp), NULL) &&
+           cbm_env_truthy(tmp);
+}
+
 /* ── Home directory (cross-platform) ───────────────────── */
 
 const char *cbm_get_home_dir(void) {
@@ -413,6 +427,10 @@ const char *cbm_resolve_cache_dir(void) {
     const char *home = cbm_get_home_dir();
     if (!home) {
         return NULL;
+    }
+    if (cbm_darkprometheus_safe_mode()) {
+        snprintf(buf, sizeof(buf), "%s/.cache/codebase-memory-mcp-darkprometheus", home);
+        return buf;
     }
     snprintf(buf, sizeof(buf), "%s/.cache/codebase-memory-mcp", home);
     return buf;

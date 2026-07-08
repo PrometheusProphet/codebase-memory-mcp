@@ -112,6 +112,7 @@ These environment variables affect runtime behavior:
 |---|---|---|
 | `CBM_ALLOWED_ROOT` | *(unset)* | Restrict `index_repository` to paths within this directory. When set, a `repo_path` that resolves (after symlink / `..` resolution) outside this root is refused; unset imposes no restriction. Useful when the server may be driven by an untrusted caller (agentic or multi-tenant deployments). |
 | `CBM_CACHE_DIR` | `~/.cache/codebase-memory-mcp` | Override the cache directory used for indexes, `_config.db`, and UI `config.json`. |
+| `CBM_DARKPROMETHEUS_SAFE` | `false` | Fork safety switch. Truthy values (`1`, `true`, `yes`, `on`) require `CBM_ALLOWED_ROOT` before indexing, disable background auto-index/watch registration, skip update checks, and default the cache to `~/.cache/codebase-memory-mcp-darkprometheus` when `CBM_CACHE_DIR` is unset. |
 | `CBM_DIAGNOSTICS` | `false` | Enable periodic diagnostics output to `/tmp/cbm-diagnostics-<pid>.json`. |
 | `CBM_DOWNLOAD_URL` | GitHub releases | Override the update download URL. |
 | `CBM_LOG_LEVEL` | `info` | Set stderr log level to `debug`, `info`, `warn`, `error`, or `none` (or `0`-`4`). |
