@@ -43,6 +43,8 @@ reference/
 
 # Local-only scratch / session notes (never pushed)
 private/
+.ai-bridge/
+.codebase-memory/
 
 # Build artifacts
 build/

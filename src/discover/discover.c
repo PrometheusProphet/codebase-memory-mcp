@@ -3,7 +3,7 @@
  *
  * Walks a repository directory tree, applying:
  *   1. Hardcoded directory skip patterns (60+ dirs like .git, node_modules)
- *   2. Hardcoded suffix filters (.pyc, .png, .wasm, etc.)
+ *   2. Hardcoded suffix and sensitive-filename filters (.pyc, .env, .pem, etc.)
  *   3. Fast-mode additional filters (docs, examples, lock files, etc.)
  *   4. Gitignore-style pattern matching
  *   5. Language detection for accepted files
@@ -32,7 +32,8 @@ static const char *ALWAYS_SKIP_DIRS[] = {
     /* VCS */
     ".git", ".hg", ".svn", ".worktrees",
     /* IDE */
-    ".idea", ".vs", ".vscode", ".eclipse", ".claude", ".claude-worktrees", "Antigravity",
+    ".idea", ".vs", ".vscode", ".eclipse", ".claude", ".claude-worktrees", ".ai-bridge",
+    "Antigravity",
     /* Python */
     ".cache", ".eggs", ".env", ".mypy_cache", ".nox", ".pytest_cache", ".ruff_cache", ".tox",
     ".venv", "__pycache__", "env", "htmlcov", "site-packages", "venv",
@@ -40,8 +41,9 @@ static const char *ALWAYS_SKIP_DIRS[] = {
     ".npm", ".nyc_output", ".pnpm-store", ".yarn", "bower_components", "coverage", "node_modules",
     ".next", ".nuxt", ".svelte-kit", ".angular", ".turbo", ".parcel-cache", ".docusaurus", ".expo",
     /* Build artifacts */
-    "dist", "obj", "Pods", "target", "temp", "tmp", ".terraform", ".serverless", "bazel-bin",
-    "bazel-out", "bazel-testlogs",
+    ".codebase-memory", "dist", "obj", "Pods", "target", "temp", "tmp", "output",
+    "playwright-report", "test-results", ".terraform", ".serverless", "bazel-bin", "bazel-out",
+    "bazel-testlogs",
     /* Language caches */
     ".cargo", ".stack-work", ".dart_tool", "zig-cache", "zig-out", ".metals", ".bloop", ".bsp",
     ".ccls-cache", ".clangd", "elm-stuff", "_opam", ".cpcache", ".shadow-cljs",
@@ -62,18 +64,25 @@ static const char *FAST_SKIP_DIRS[] = {
 /* ── Ignored suffixes ───────────────────────────────── */
 
 static const char *ALWAYS_IGNORED_SUFFIXES[] = {
-    ".tmp",    "~",        ".pyc",  ".pyo",   ".o",   ".a",   ".so",  ".dll",
-    ".class",  ".png",     ".jpg",  ".jpeg",  ".gif", ".ico", ".bmp", ".tiff",
-    ".webp",   ".svg",     ".wasm", ".node",  ".exe", ".bin", ".dat", ".db",
-    ".sqlite", ".sqlite3", ".woff", ".woff2", ".ttf", ".eot", ".otf", NULL};
+    ".tmp",    "~",        ".pyc",  ".pyo",   ".o",    ".a",   ".so",  ".dll",
+    ".class",  ".png",     ".jpg",  ".jpeg",  ".gif",  ".ico", ".bmp", ".tiff",
+    ".webp",   ".svg",     ".wasm", ".node",  ".exe",  ".bin", ".dat", ".db",
+    ".sqlite", ".sqlite3", ".woff", ".woff2", ".ttf",  ".eot", ".otf", ".pem",
+    ".crt",    ".key",     ".cer",  ".p12",   ".pfx",  NULL};
 
 static const char *FAST_IGNORED_SUFFIXES[] = {
     ".zip", ".tar",  ".gz",       ".bz2",  ".xz",  ".rar",    ".7z",      ".jar",
     ".war", ".ear",  ".mp3",      ".mp4",  ".avi", ".mov",    ".wav",     ".flac",
     ".ogg", ".mkv",  ".webm",     ".pdf",  ".doc", ".docx",   ".xls",     ".xlsx",
-    ".ppt", ".pptx", ".odt",      ".ods",  ".map", ".min.js", ".min.css", ".pem",
-    ".crt", ".key",  ".cer",      ".p12",  ".pb",  ".avro",   ".parquet", ".beam",
+    ".ppt", ".pptx", ".odt",      ".ods",  ".map", ".min.js", ".min.css", ".pb",
+    ".avro", ".parquet", ".beam",
     ".elc", ".rlib", ".coverage", ".prof", ".out", ".patch",  ".diff",    NULL};
+
+/* ── Always-skip sensitive filenames ───────────────── */
+
+static const char *ALWAYS_SKIP_FILENAMES[] = {
+    ".env",   ".envrc", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_dsa", "id_ecdsa",
+    "id_ed25519", NULL};
 
 /* ── Fast-mode skip filenames ─────────────────────── */
 
@@ -133,6 +142,19 @@ static bool ends_with(const char *s, const char *suffix) {
 
 static bool str_contains(const char *s, const char *sub) {
     return strstr(s, sub) != NULL;
+}
+
+static bool is_sensitive_filename(const char *filename) {
+    if (!filename) {
+        return false;
+    }
+    if (str_in_list(filename, ALWAYS_SKIP_FILENAMES)) {
+        return true;
+    }
+    if (strncmp(filename, ".env.", sizeof(".env.") - 1) == 0) {
+        return true;
+    }
+    return ends_with(filename, ".env");
 }
 
 /* ── Git global excludes resolution ───────────────────────────── */
@@ -382,6 +404,10 @@ bool cbm_should_skip_filename(const char *filename, cbm_index_mode_t mode) {
         return false;
     }
 
+    if (is_sensitive_filename(filename)) {
+        return true;
+    }
+
     if (mode != CBM_MODE_FULL) {
         if (str_in_list(filename, FAST_SKIP_FILENAMES)) {
             return true;
@@ -514,13 +540,15 @@ static const char *local_rel_path(const char *rel_path, const char *local_prefix
 /* Non-negatable safety core: built-in skip dirs that a .cbmignore negation
  * can NEVER un-skip. A repo-committed .cbmignore must not be able to defeat
  * OOM/safety skips: .git holds VCS internals (and the info/exclude sources,
- * #489), node_modules explodes discovery, and the worktree-internal dirs
+ * #489), node_modules explodes discovery, local agent/artifact dirs can hold
+ * private handoff material or graph snapshots, and the worktree-internal dirs
  * (.worktrees / .claude-worktrees, the worktree entries in ALWAYS_SKIP_DIRS)
  * contain parallel checkouts of the same repo whose indexing would duplicate
  * the whole codebase (#802). */
 static bool is_safety_core_dir(const char *name) {
-    static const char *const SAFETY_CORE_DIRS[] = {".git", "node_modules", ".worktrees",
-                                                   ".claude-worktrees", NULL};
+    static const char *const SAFETY_CORE_DIRS[] = {
+        ".git", ".env", ".ai-bridge", ".codebase-memory", "node_modules", ".worktrees",
+        ".claude-worktrees", "output", "playwright-report", "test-results", NULL};
     return str_in_list(name, SAFETY_CORE_DIRS);
 }
 
