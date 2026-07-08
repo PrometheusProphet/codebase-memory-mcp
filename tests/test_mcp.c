@@ -67,6 +67,14 @@ static void restore_cache_dir(const char *saved_copy) {
     }
 }
 
+static void restore_env_var(const char *name, const char *saved_copy) {
+    if (saved_copy) {
+        cbm_setenv(name, saved_copy, 1);
+    } else {
+        cbm_unsetenv(name);
+    }
+}
+
 static void cleanup_project_db(const char *cache, const char *project) {
     if (!cache || !project) {
         return;
@@ -5310,6 +5318,22 @@ TEST(mcp_auto_watch_false_skips_watcher_on_connect) {
     PASS();
 }
 
+TEST(mcp_darkprometheus_safe_mode_skips_watcher_on_connect) {
+    const char *saved_safe = getenv("CBM_DARKPROMETHEUS_SAFE");
+    char *saved_safe_copy = saved_safe ? strdup(saved_safe) : NULL;
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "1", 1);
+    int count = auto_watch_connect_watch_count("true");
+    restore_env_var("CBM_DARKPROMETHEUS_SAFE", saved_safe_copy);
+    free(saved_safe_copy);
+
+    if (count < 0) {
+        PASS(); /* fixture setup failed (tmpdir/cwd unavailable) — skip */
+    }
+    ASSERT_EQ(count, 0);
+    PASS();
+}
+
 /* ══════════════════════════════════════════════════════════════════
  *  #853 — auto_watch=false must ALSO gate the SUPERVISED fresh-index
  *          watcher registration (keystone × #849 merge interaction)
@@ -5573,6 +5597,33 @@ TEST(index_repository_honors_allowed_root) {
     PASS();
 }
 
+TEST(index_repository_requires_allowed_root_in_darkprometheus_safe_mode) {
+    const char *saved_safe = getenv("CBM_DARKPROMETHEUS_SAFE");
+    const char *saved_allowed = getenv("CBM_ALLOWED_ROOT");
+    char *saved_safe_copy = saved_safe ? strdup(saved_safe) : NULL;
+    char *saved_allowed_copy = saved_allowed ? strdup(saved_allowed) : NULL;
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "1", 1);
+    cbm_unsetenv("CBM_ALLOWED_ROOT");
+
+    cbm_mcp_server_t *srv = cbm_mcp_server_new(NULL);
+    char *resp = cbm_mcp_server_handle(
+        srv, "{\"jsonrpc\":\"2.0\",\"id\":89,\"method\":\"tools/call\","
+             "\"params\":{\"name\":\"index_repository\","
+             "\"arguments\":{\"repo_path\":\".\"}}}");
+    ASSERT_NOT_NULL(resp);
+    ASSERT_NOT_NULL(strstr(resp, "CBM_ALLOWED_ROOT"));
+    ASSERT_NOT_NULL(strstr(resp, "CBM_DARKPROMETHEUS_SAFE"));
+    free(resp);
+
+    cbm_mcp_server_free(srv);
+    restore_env_var("CBM_DARKPROMETHEUS_SAFE", saved_safe_copy);
+    restore_env_var("CBM_ALLOWED_ROOT", saved_allowed_copy);
+    free(saved_safe_copy);
+    free(saved_allowed_copy);
+    PASS();
+}
+
 /* ══════════════════════════════════════════════════════════════════
  *  SUITE
  * ══════════════════════════════════════════════════════════════════ */
@@ -5581,6 +5632,7 @@ SUITE(mcp) {
     RUN_TEST(mcp_path_within_root_rejects_escape);
     RUN_TEST(detect_changes_rejects_option_like_base_branch);
     RUN_TEST(index_repository_honors_allowed_root);
+    RUN_TEST(index_repository_requires_allowed_root_in_darkprometheus_safe_mode);
     /* JSON-RPC parsing */
     RUN_TEST(jsonrpc_parse_request);
     RUN_TEST(jsonrpc_parse_notification);
@@ -5767,5 +5819,6 @@ SUITE(mcp) {
     /* auto_watch gate (distilled from PR #625) */
     RUN_TEST(mcp_auto_watch_default_registers_watcher_on_connect);
     RUN_TEST(mcp_auto_watch_false_skips_watcher_on_connect);
+    RUN_TEST(mcp_darkprometheus_safe_mode_skips_watcher_on_connect);
     RUN_TEST(mcp_auto_watch_false_skips_supervised_autoindex_issue853);
 }

@@ -6,6 +6,7 @@
 #include "../src/foundation/platform.h"
 #include "../src/foundation/system_info_internal.h"
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifdef __linux__
@@ -129,6 +130,69 @@ TEST(platform_default_workers_env_unset) {
     cbm_unsetenv("CBM_WORKERS");
     cbm_system_info_t info = cbm_system_info();
     ASSERT_EQ(cbm_default_worker_count(true), info.total_cores);
+    PASS();
+}
+
+static void restore_env_var(const char *name, const char *saved_copy) {
+    if (saved_copy) {
+        cbm_setenv(name, saved_copy, 1);
+    } else {
+        cbm_unsetenv(name);
+    }
+}
+
+TEST(platform_darkprometheus_safe_mode_truthy_values) {
+    const char *saved = getenv("CBM_DARKPROMETHEUS_SAFE");
+    char *saved_copy = saved ? strdup(saved) : NULL;
+
+    cbm_unsetenv("CBM_DARKPROMETHEUS_SAFE");
+    ASSERT_FALSE(cbm_darkprometheus_safe_mode());
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "1", 1);
+    ASSERT_TRUE(cbm_darkprometheus_safe_mode());
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "true", 1);
+    ASSERT_TRUE(cbm_darkprometheus_safe_mode());
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "on", 1);
+    ASSERT_TRUE(cbm_darkprometheus_safe_mode());
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "0", 1);
+    ASSERT_FALSE(cbm_darkprometheus_safe_mode());
+
+    restore_env_var("CBM_DARKPROMETHEUS_SAFE", saved_copy);
+    free(saved_copy);
+    PASS();
+}
+
+TEST(platform_darkprometheus_safe_mode_cache_dir_default) {
+    const char *saved_safe = getenv("CBM_DARKPROMETHEUS_SAFE");
+    const char *saved_cache = getenv("CBM_CACHE_DIR");
+    const char *saved_home = getenv("HOME");
+    char *saved_safe_copy = saved_safe ? strdup(saved_safe) : NULL;
+    char *saved_cache_copy = saved_cache ? strdup(saved_cache) : NULL;
+    char *saved_home_copy = saved_home ? strdup(saved_home) : NULL;
+
+    cbm_setenv("HOME", "/tmp/cbm-darkprometheus-home", 1);
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "1", 1);
+    cbm_unsetenv("CBM_CACHE_DIR");
+
+    const char *dir = cbm_resolve_cache_dir();
+    ASSERT_NOT_NULL(dir);
+    ASSERT_NOT_NULL(strstr(dir, "/tmp/cbm-darkprometheus-home/.cache/"
+                                "codebase-memory-mcp-darkprometheus"));
+
+    cbm_setenv("CBM_CACHE_DIR", "/tmp/cbm-explicit-cache", 1);
+    dir = cbm_resolve_cache_dir();
+    ASSERT_NOT_NULL(dir);
+    ASSERT_NOT_NULL(strstr(dir, "/tmp/cbm-explicit-cache"));
+
+    restore_env_var("CBM_DARKPROMETHEUS_SAFE", saved_safe_copy);
+    restore_env_var("CBM_CACHE_DIR", saved_cache_copy);
+    restore_env_var("HOME", saved_home_copy);
+    free(saved_safe_copy);
+    free(saved_cache_copy);
+    free(saved_home_copy);
     PASS();
 }
 
@@ -316,6 +380,8 @@ SUITE(platform) {
     RUN_TEST(platform_default_workers_env_override);
     RUN_TEST(platform_default_workers_env_invalid);
     RUN_TEST(platform_default_workers_env_unset);
+    RUN_TEST(platform_darkprometheus_safe_mode_truthy_values);
+    RUN_TEST(platform_darkprometheus_safe_mode_cache_dir_default);
 #ifdef __linux__
     RUN_TEST(cgroup_v2_cpu_quota);
     RUN_TEST(cgroup_v2_cpu_quota_rounds_up);

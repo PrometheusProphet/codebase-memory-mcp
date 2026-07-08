@@ -4781,7 +4781,18 @@ char *cbm_mcp_index_run_supervised_path(const char *root_path) {
 
 bool cbm_path_within_root(const char *root_path, const char *abs_path); /* defined below */
 
+static bool darkprometheus_safe_allowed_root_configured(void) {
+    char allowed_root[CBM_SZ_1K] = "";
+    return cbm_safe_getenv("CBM_ALLOWED_ROOT", allowed_root, sizeof(allowed_root), NULL) &&
+           allowed_root[0] != '\0';
+}
+
 static char *handle_index_repository(cbm_mcp_server_t *srv, const char *args) {
+    if (cbm_darkprometheus_safe_mode() && !darkprometheus_safe_allowed_root_configured()) {
+        return cbm_mcp_text_result(
+            "CBM_DARKPROMETHEUS_SAFE requires CBM_ALLOWED_ROOT before indexing", true);
+    }
+
     /* Supervisor gate: run the index in a crash/hang-isolating worker subprocess
      * unless this process IS the worker or the kill switch (CBM_INDEX_SUPERVISOR=0)
      * is set. On spawn failure, fall through to the in-process path (degrade). */
@@ -4810,7 +4821,9 @@ static char *handle_index_repository(cbm_mcp_server_t *srv, const char *args) {
      * untrusted caller), refuse to index a path that resolves outside it.
      * Unset by default, so the standard "index the path I gave you" behaviour
      * is unchanged. */
-    const char *allowed_root = getenv("CBM_ALLOWED_ROOT");
+    char allowed_root_buf[CBM_SZ_1K] = "";
+    const char *allowed_root =
+        cbm_safe_getenv("CBM_ALLOWED_ROOT", allowed_root_buf, sizeof(allowed_root_buf), NULL);
     if (allowed_root && allowed_root[0] && repo_path &&
         !cbm_path_within_root(allowed_root, repo_path)) {
         free(mode_str);
@@ -6980,6 +6993,9 @@ static void detect_session(cbm_mcp_server_t *srv) {
  * Multi-project users can contain a session to its own project with
  * `config set auto_watch false`. */
 static bool auto_watch_enabled(cbm_mcp_server_t *srv) {
+    if (cbm_darkprometheus_safe_mode()) {
+        return false;
+    }
     if (!srv->config) {
         return true; /* default on */
     }
@@ -7053,6 +7069,12 @@ static void *autoindex_thread(void *arg) {
 static void maybe_auto_index(cbm_mcp_server_t *srv) {
     if (srv->session_root[0] == '\0') {
         return; /* no session root detected */
+    }
+
+    if (cbm_darkprometheus_safe_mode()) {
+        cbm_log_info("autoindex.skip", "reason", "darkprometheus_safe_mode", "project",
+                     srv->session_project);
+        return;
     }
 
     /* Check if project already has a DB */
@@ -7174,6 +7196,11 @@ static void *update_check_thread(void *arg) {
 
 static void start_update_check(cbm_mcp_server_t *srv) {
     if (srv->update_checked) {
+        return;
+    }
+    if (cbm_darkprometheus_safe_mode()) {
+        srv->update_checked = true;
+        cbm_log_info("update.skip", "reason", "darkprometheus_safe_mode");
         return;
     }
     srv->update_checked = true; /* prevent double-launch */

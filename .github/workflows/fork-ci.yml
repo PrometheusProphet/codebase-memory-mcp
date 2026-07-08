@@ -1,0 +1,72 @@
+name: Fork CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'codex/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  focused-linux:
+    name: Focused Linux Build And Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+
+      - name: Build focused test runner
+        run: make -j2 -f Makefile.cbm build/c/test-runner
+
+      - name: Run focused suites
+        run: ./build/c/test-runner discover mcp platform
+
+      - name: Build product binary
+        run: make -j2 -f Makefile.cbm cbm
+
+  focused-windows:
+    name: Focused Windows Build And Tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2
+        with:
+          msystem: CLANG64
+          path-type: inherit
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-zlib
+            make
+            git
+
+      - name: Build focused test runner
+        shell: msys2 {0}
+        run: make -j2 -f Makefile.cbm build/c/test-runner SANITIZE=
+
+      - name: Run focused suites
+        shell: msys2 {0}
+        run: |
+          RUNNER=build/c/test-runner
+          if [ -f "${RUNNER}.exe" ]; then
+            RUNNER="${RUNNER}.exe"
+          fi
+          "./${RUNNER}" discover mcp platform
+
+      - name: Build product binary
+        shell: msys2 {0}
+        run: make -j2 -f Makefile.cbm cbm SANITIZE=
