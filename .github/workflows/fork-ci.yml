@@ -56,7 +56,7 @@ jobs:
 
       - name: Build focused test runner
         shell: msys2 {0}
-        run: make -j2 -f Makefile.cbm build/c/test-runner SANITIZE=
+        run: make -j2 -f Makefile.cbm build/c/test-runner CC=clang CXX=clang++ SANITIZE=
 
       - name: Run focused suites
         shell: msys2 {0}
@@ -69,4 +69,4 @@ jobs:
 
       - name: Build product binary
         shell: msys2 {0}
-        run: make -j2 -f Makefile.cbm cbm SANITIZE=
+        run: make -j2 -f Makefile.cbm cbm CC=clang CXX=clang++ SANITIZE=
