@@ -5624,6 +5624,69 @@ TEST(index_repository_requires_allowed_root_in_darkprometheus_safe_mode) {
     PASS();
 }
 
+TEST(index_repository_allowed_root_rejects_before_supervisor) {
+    char allowed[512];
+    snprintf(allowed, sizeof(allowed), "%s/cbm_preflight_allowed_XXXXXX", cbm_tmpdir());
+    if (!cbm_mkdtemp(allowed)) {
+        FAIL("cbm_mkdtemp allowed failed");
+    }
+    char outside[512];
+    snprintf(outside, sizeof(outside), "%s/cbm_preflight_outside_XXXXXX", cbm_tmpdir());
+    if (!cbm_mkdtemp(outside)) {
+        cbm_rmdir(allowed);
+        FAIL("cbm_mkdtemp outside failed");
+    }
+
+    const char *saved_safe = getenv("CBM_DARKPROMETHEUS_SAFE");
+    const char *saved_allowed = getenv("CBM_ALLOWED_ROOT");
+    const char *saved_supervisor = getenv("CBM_INDEX_SUPERVISOR");
+    const char *saved_restarts = getenv("CBM_INDEX_MAX_RESTARTS");
+    const char *saved_timeout = getenv("CBM_INDEX_WORKER_TIMEOUT_S");
+    char *saved_safe_copy = saved_safe ? strdup(saved_safe) : NULL;
+    char *saved_allowed_copy = saved_allowed ? strdup(saved_allowed) : NULL;
+    char *saved_supervisor_copy = saved_supervisor ? strdup(saved_supervisor) : NULL;
+    char *saved_restarts_copy = saved_restarts ? strdup(saved_restarts) : NULL;
+    char *saved_timeout_copy = saved_timeout ? strdup(saved_timeout) : NULL;
+
+    cbm_setenv("CBM_DARKPROMETHEUS_SAFE", "1", 1);
+    cbm_setenv("CBM_ALLOWED_ROOT", allowed, 1);
+    cbm_unsetenv("CBM_INDEX_SUPERVISOR");
+    cbm_setenv("CBM_INDEX_MAX_RESTARTS", "1", 1);
+    cbm_setenv("CBM_INDEX_WORKER_TIMEOUT_S", "5", 1);
+
+    /* This mark is process-global and irreversible, so keep this guard last in
+     * the suite. It proves the boundary rejects before the host can spawn a
+     * supervised worker. */
+    cbm_index_supervisor_mark_host();
+    int spawns_before = cbm_index_supervisor_spawn_count();
+
+    cbm_mcp_server_t *srv = cbm_mcp_server_new(NULL);
+    char args[1024];
+    snprintf(args, sizeof(args), "{\"repo_path\":\"%s\",\"mode\":\"fast\"}", outside);
+    char *resp = srv ? cbm_mcp_handle_tool(srv, "index_repository", args) : NULL;
+    int spawns_after = cbm_index_supervisor_spawn_count();
+    bool rejected = resp && strstr(resp, "outside the allowed root");
+
+    free(resp);
+    cbm_mcp_server_free(srv);
+    restore_env_var("CBM_DARKPROMETHEUS_SAFE", saved_safe_copy);
+    restore_env_var("CBM_ALLOWED_ROOT", saved_allowed_copy);
+    restore_env_var("CBM_INDEX_SUPERVISOR", saved_supervisor_copy);
+    restore_env_var("CBM_INDEX_MAX_RESTARTS", saved_restarts_copy);
+    restore_env_var("CBM_INDEX_WORKER_TIMEOUT_S", saved_timeout_copy);
+    free(saved_safe_copy);
+    free(saved_allowed_copy);
+    free(saved_supervisor_copy);
+    free(saved_restarts_copy);
+    free(saved_timeout_copy);
+    cbm_rmdir(outside);
+    cbm_rmdir(allowed);
+
+    ASSERT_TRUE(rejected);
+    ASSERT_EQ(spawns_before, spawns_after);
+    PASS();
+}
+
 /* ══════════════════════════════════════════════════════════════════
  *  SUITE
  * ══════════════════════════════════════════════════════════════════ */
@@ -5821,4 +5884,5 @@ SUITE(mcp) {
     RUN_TEST(mcp_auto_watch_false_skips_watcher_on_connect);
     RUN_TEST(mcp_darkprometheus_safe_mode_skips_watcher_on_connect);
     RUN_TEST(mcp_auto_watch_false_skips_supervised_autoindex_issue853);
+    RUN_TEST(index_repository_allowed_root_rejects_before_supervisor);
 }

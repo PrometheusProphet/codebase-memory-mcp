@@ -4781,16 +4781,42 @@ char *cbm_mcp_index_run_supervised_path(const char *root_path) {
 
 bool cbm_path_within_root(const char *root_path, const char *abs_path); /* defined below */
 
-static bool darkprometheus_safe_allowed_root_configured(void) {
-    char allowed_root[CBM_SZ_1K] = "";
-    return cbm_safe_getenv("CBM_ALLOWED_ROOT", allowed_root, sizeof(allowed_root), NULL) &&
-           allowed_root[0] != '\0';
+static const char *index_allowed_root_env(char *buf, size_t buf_sz) {
+    return cbm_safe_getenv("CBM_ALLOWED_ROOT", buf, buf_sz, NULL);
+}
+
+static char *preflight_index_repository_boundary(const char *args) {
+    char allowed_root_buf[CBM_SZ_1K] = "";
+    const char *allowed_root = index_allowed_root_env(allowed_root_buf, sizeof(allowed_root_buf));
+
+    if (cbm_darkprometheus_safe_mode() && (!allowed_root || allowed_root[0] == '\0')) {
+        return cbm_mcp_text_result(
+            "CBM_DARKPROMETHEUS_SAFE requires CBM_ALLOWED_ROOT before indexing", true);
+    }
+
+    if (!allowed_root || allowed_root[0] == '\0') {
+        return NULL;
+    }
+
+    char *repo_path = cbm_mcp_get_string_arg(args, "repo_path");
+    if (!repo_path) {
+        return NULL;
+    }
+    cbm_normalize_path_sep(repo_path);
+    repo_path = canonicalize_repo_path_if_exists(repo_path);
+    bool within_root = cbm_path_within_root(allowed_root, repo_path);
+    free(repo_path);
+
+    if (!within_root) {
+        return cbm_mcp_text_result("repo_path is outside the allowed root", true);
+    }
+    return NULL;
 }
 
 static char *handle_index_repository(cbm_mcp_server_t *srv, const char *args) {
-    if (cbm_darkprometheus_safe_mode() && !darkprometheus_safe_allowed_root_configured()) {
-        return cbm_mcp_text_result(
-            "CBM_DARKPROMETHEUS_SAFE requires CBM_ALLOWED_ROOT before indexing", true);
+    char *boundary_error = preflight_index_repository_boundary(args);
+    if (boundary_error) {
+        return boundary_error;
     }
 
     /* Supervisor gate: run the index in a crash/hang-isolating worker subprocess
@@ -4822,8 +4848,7 @@ static char *handle_index_repository(cbm_mcp_server_t *srv, const char *args) {
      * Unset by default, so the standard "index the path I gave you" behaviour
      * is unchanged. */
     char allowed_root_buf[CBM_SZ_1K] = "";
-    const char *allowed_root =
-        cbm_safe_getenv("CBM_ALLOWED_ROOT", allowed_root_buf, sizeof(allowed_root_buf), NULL);
+    const char *allowed_root = index_allowed_root_env(allowed_root_buf, sizeof(allowed_root_buf));
     if (allowed_root && allowed_root[0] && repo_path &&
         !cbm_path_within_root(allowed_root, repo_path)) {
         free(mode_str);
