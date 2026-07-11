@@ -4142,6 +4142,63 @@ TEST(tool_resolve_store_by_internal_name_issue704) {
     PASS();
 }
 
+TEST(tool_list_projects_ignores_missed_shadow_project) {
+    char cache[256];
+    snprintf(cache, sizeof(cache), "/tmp/cbm-shadow-list-XXXXXX");
+    if (!cbm_mkdtemp(cache)) {
+        PASS(); /* skip if mkdtemp fails — not a list_projects signal */
+    }
+
+    const char *saved = getenv("CBM_CACHE_DIR");
+    char *saved_copy = saved ? strdup(saved) : NULL;
+    cbm_setenv("CBM_CACHE_DIR", cache, 1);
+
+    ASSERT_TRUE(issue704_make_db(cache, "shadow704.db", "shadow704", "shadowFunc704"));
+    char db_path[700];
+    snprintf(db_path, sizeof(db_path), "%s/shadow704.db", cache);
+    cbm_store_t *st = cbm_store_open_path(db_path);
+    ASSERT_NOT_NULL(st);
+    char shadow_project[512];
+    cbm_store_coverage_shadow_project(shadow_project, sizeof(shadow_project), "shadow704");
+    ASSERT_EQ(cbm_store_upsert_project(st, shadow_project, ""), CBM_STORE_OK);
+    cbm_store_close(st);
+
+    cbm_mcp_server_t *srv = cbm_mcp_server_new(NULL);
+    ASSERT_NOT_NULL(srv);
+    char *list =
+        cbm_mcp_server_handle(srv, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\","
+                                   "\"params\":{\"name\":\"list_projects\",\"arguments\":{}}}");
+    ASSERT_NOT_NULL(list);
+    ASSERT_NOT_NULL(strstr(list, "shadow704"));
+    ASSERT_NULL(strstr(list, "shadow704::missed"));
+    free(list);
+
+    char *q = cbm_mcp_server_handle(
+        srv, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\","
+             "\"params\":{\"name\":\"search_graph\",\"arguments\":{"
+             "\"project\":\"shadow704\",\"name_pattern\":\"shadowFunc704\",\"limit\":5}}}");
+    ASSERT_NOT_NULL(q);
+    ASSERT_NOT_NULL(strstr(q, "shadowFunc704"));
+    ASSERT_NULL(strstr(q, "not found"));
+    free(q);
+    cbm_mcp_server_free(srv);
+
+    if (saved_copy) {
+        cbm_setenv("CBM_CACHE_DIR", saved_copy, 1);
+        free(saved_copy);
+    } else {
+        cbm_unsetenv("CBM_CACHE_DIR");
+    }
+    cbm_unlink(db_path);
+    char side[740];
+    snprintf(side, sizeof(side), "%s-wal", db_path);
+    cbm_unlink(side);
+    snprintf(side, sizeof(side), "%s-shm", db_path);
+    cbm_unlink(side);
+    cbm_rmdir(cache);
+    PASS();
+}
+
 /* ══════════════════════════════════════════════════════════════════
  *  QUERY STORE READ-ONLY  (data-integrity reproductions)
  *
@@ -5878,6 +5935,7 @@ SUITE(mcp) {
     RUN_TEST(tool_bad_project_name_no_overflow_issue235);
     RUN_TEST(tool_bad_project_error_valid_json_issue235);
     RUN_TEST(tool_resolve_store_by_internal_name_issue704);
+    RUN_TEST(tool_list_projects_ignores_missed_shadow_project);
 
     /* auto_watch gate (distilled from PR #625) */
     RUN_TEST(mcp_auto_watch_default_registers_watcher_on_connect);

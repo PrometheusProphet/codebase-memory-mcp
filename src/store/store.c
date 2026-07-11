@@ -1981,8 +1981,8 @@ static void cov_rebuild_shadow_graph(cbm_store_t *s, const char *project) {
     }
 
     /* nodes.project has an FK to projects(name) (enforced: foreign_keys=ON),
-     * so the shadow project needs its row. Invisible to list_projects, which
-     * scans the cache directory for .db files, not this table. */
+     * so the shadow project needs its row. MCP list_projects treats
+     * "<project>::missed" as internal coverage metadata and hides it. */
     if (cbm_store_upsert_project(s, covproj, "") != CBM_STORE_OK) {
         cbm_store_free_coverage(rows, count);
         return;

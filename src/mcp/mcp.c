@@ -1322,6 +1322,16 @@ static bool is_project_db_file(const char *name, size_t len) {
     return true;
 }
 
+static bool is_coverage_shadow_project_name(const char *name) {
+    static const char suffix[] = "::missed";
+    if (!name) {
+        return false;
+    }
+    size_t len = strlen(name);
+    size_t suffix_len = sizeof(suffix) - 1;
+    return len > suffix_len && strcmp(name + len - suffix_len, suffix) == 0;
+}
+
 /* db_internal_project_name — see forward declaration above resolve_store. */
 static bool db_internal_project_name(const char *full_path, char *name_out, size_t name_sz,
                                      cbm_store_t **out_store) {
@@ -1335,10 +1345,20 @@ static bool db_internal_project_name(const char *full_path, char *name_out, size
     cbm_project_t *projs = NULL;
     int n = 0;
     bool ok = false;
-    if (cbm_store_list_projects(st, &projs, &n) == CBM_STORE_OK && n == 1 && projs[0].name &&
-        projs[0].name[0]) {
-        snprintf(name_out, name_sz, "%s", projs[0].name);
-        ok = true;
+    if (cbm_store_list_projects(st, &projs, &n) == CBM_STORE_OK) {
+        const char *primary = NULL;
+        int primary_count = 0;
+        for (int i = 0; i < n; i++) {
+            if (projs[i].name && projs[i].name[0] &&
+                !is_coverage_shadow_project_name(projs[i].name)) {
+                primary = projs[i].name;
+                primary_count++;
+            }
+        }
+        if (primary_count == 1) {
+            snprintf(name_out, name_sz, "%s", primary);
+            ok = true;
+        }
     }
     cbm_store_free_projects(projs, n);
     if (ok && out_store) {
